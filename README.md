@@ -1,132 +1,82 @@
-# 📝 Text Simplifier API
+# Text Simplifier API
 
-A FastAPI backend that processes images using **local Tesseract OCR**, paraphrases/simplifies the extracted text via the **Groq AI API** (Llama 3.3 70B), and returns clean JSON results. Includes a stunning built-in web frontend.
+Upload an image that has text in it, and this API will extract the text using OCR and then simplify it using AI. You get back both the original and the simplified version.
 
----
+Built with FastAPI, Tesseract OCR, and Groq (Llama 3.3 70B). There's also a web UI included if you don't want to use Postman/cURL.
 
-## Architecture
-
-```
-Browser / Postman / cURL
-        │
-        ▼
-   FastAPI Server
-        │
-   ┌────┴────┐
-   │         │
-Tesseract   Groq API
- (Local)   (External)
-   │         │
-   └────┬────┘
-        │
-    JSON Response
-```
-
----
-
-## Prerequisites
-
-| Requirement | Version |
-|---|---|
-| **Python** | 3.8+ |
-| **Tesseract OCR** | Latest — [Download here](https://github.com/tesseract-ocr/tesseract) |
-| **Groq API Key** | Free at [console.groq.com](https://console.groq.com) |
-
-### Install Tesseract OCR (Windows)
-
-1. Download the installer from: https://github.com/UB-Mannheim/tesseract/wiki
-2. Run the installer — use the **default path**: `C:\Program Files\Tesseract-OCR\`
-3. Verify installation:
-   ```bash
-   "C:\Program Files\Tesseract-OCR\tesseract.exe" --version
-   ```
-
----
-
-## Installation
-
-### 1. Clone the repository
-
-```bash
-git clone <your-repo-url>
-cd text-simplifier-api
-```
-
-### 2. Create a virtual environment
-
-```bash
-python -m venv venv
-venv\Scripts\activate        # Windows
-# source venv/bin/activate   # macOS/Linux
-```
-
-### 3. Install dependencies
-
-```bash
-pip install -r requirements.txt
-```
-
-### 4. Configure environment variables
-
-```bash
-copy .env.example .env
-```
-
-Open `.env` and add your Groq API key:
+# Architecture
 
 ```
-GROQ_API_KEY=gsk_your_actual_key_here
+                          ┌──────────────┐
+                          │   Browser    │
+                          │  (Frontend)  │
+                          └──────┬───────┘
+                                 │  POST /api/process
+                                 │  (image upload)
+                                 ▼
+                          ┌──────────────┐
+                          │   FastAPI    │
+                          │   Server     │
+                          │  (main.py)   │
+                          └──────┬───────┘
+                                 │
+                    ┌────────────┼────────────┐
+                    ▼            │            ▼
+             ┌────────────┐     │     ┌────────────┐
+             │ Tesseract  │     │     │  Groq API  │
+             │   OCR      │     │     │ (Llama 3.3 │
+             │  (Local)   │     │     │    70B)    │
+             └─────┬──────┘     │     └─────┬──────┘
+                   │            │           │
+                   │  raw text  │           │  simplified text
+                   └────────────┼───────────┘
+                                │
+                                ▼
+                          ┌──────────────┐
+                          │ JSON Response│
+                          └──────────────┘
 ```
 
-### 5. Get a Groq API Key
+## How It Works
 
-1. Go to [console.groq.com](https://console.groq.com)
-2. Sign up / log in
-3. Navigate to **API Keys**
-4. Create a new key and copy it into your `.env` file
+The whole thing is a simple pipeline. When you upload an image, here's what happens behind the scenes:
 
-### 6. Create the uploads directory
-
-```bash
-mkdir uploads
+```
+Browser/Postman  →  FastAPI Server  →  Tesseract OCR  →  Groq AI  →  JSON back to you
 ```
 
----
+### 1. You upload an image
 
-## Running the Server
+The server first checks if the file is actually a valid image (JPEG or PNG) and that it's not too big (max 5MB). If everything looks good, it saves the image temporarily with a random UUID name so that two people uploading "photo.jpg" at the same time don't overwrite each other.
 
-```bash
-uvicorn main:app --reload --host 0.0.0.0 --port 8000
-```
+This happens in `file_handler.py`.
 
-Then open **http://localhost:8000** in your browser to use the web UI.
+### 2. Tesseract reads the text
 
----
+The image gets opened with Pillow and handed off to Tesseract — it's an open-source OCR engine that runs locally on your machine (no internet needed for this part). It looks at the image, figures out where the text is, and returns it as a string.
 
-## API Documentation
+If there's no readable text in the image, the API tells you with a `400` error instead of returning empty results.
 
-### `GET /health`
+This happens in `ocr_service.py`.
 
-Health check endpoint.
+### 3. Groq simplifies the text
 
-**Response:**
-```json
-{
-  "status": "healthy",
-  "message": "API is running"
-}
-```
+The raw text from step 2 gets sent to Groq's API. We're using Llama 3.3 70B, which is a large language model. The system prompt tells it to rewrite the text in simpler, clearer language while keeping the original meaning.
 
-### `POST /api/process`
+Temperature is set to 0.7 — not too creative, not too rigid. Max 1024 tokens so the response doesn't go on forever.
 
-Upload an image and receive extracted + simplified text.
+The API key comes from a `.env` file. It's never hardcoded anywhere in the code.
 
-**Request:**
-- Method: `POST`
-- Content-Type: `multipart/form-data`
-- Body: `image` — file upload (JPEG or PNG, max 5 MB)
+This happens in `paraphrase_service.py`.
 
-**Response (200):**
+### 4. You get the response
+
+The server sends back a JSON object with the original text, the simplified text, and how long the whole thing took. After that, it deletes the temporary image from disk — this cleanup always happens, even if something went wrong earlier, thanks to a `finally` block.
+
+This happens in `main.py`.
+
+Here's what the response looks like:
+
 ```json
 {
   "success": true,
@@ -136,98 +86,36 @@ Upload an image and receive extracted + simplified text.
 }
 ```
 
-**Error Response (4xx / 5xx):**
-```json
-{
-  "detail": "Error description here"
-}
-```
-
 ---
 
-## Example cURL Command
+## What happens when things go wrong
 
-```bash
-curl -X POST http://localhost:8000/api/process \
-  -F "image=@path/to/your/image.jpg"
-```
+I tried to make errors helpful rather than cryptic:
 
----
-
-## Testing Checklist
-
-| Test Case | Expected |
-|---|---|
-| Valid image with text | 200 — returns original + paraphrased text |
-| Invalid file type (.pdf, .txt) | 400 — "Invalid file type" |
-| File larger than 5 MB | 400 — "File too large" |
-| Image with no readable text | 400 — "No text found in image" |
-| Invalid/missing API key | 500 — "Invalid Groq API key" |
-| Multiple sequential uploads | Each returns correct results |
-
----
-
-## Troubleshooting
-
-### ❌ `TesseractNotFoundError`
-
-Tesseract OCR is not installed or the path is incorrect.
-
-**Fix:**
-1. Install Tesseract from https://github.com/UB-Mannheim/tesseract/wiki
-2. Ensure it's installed at `C:\Program Files\Tesseract-OCR\`
-3. If installed elsewhere, update the path in `ocr_service.py`:
-   ```python
-   pytesseract.pytesseract.tesseract_cmd = r'C:\Your\Custom\Path\tesseract.exe'
-   ```
-
-### ❌ `Invalid Groq API key`
-
-Your API key is missing or incorrect.
-
-**Fix:**
-1. Check your `.env` file has: `GROQ_API_KEY=gsk_...`
-2. Make sure there are no spaces or quotes around the key
-3. Generate a new key at [console.groq.com](https://console.groq.com)
-
-### ❌ `Invalid file type`
-
-You uploaded a non-image file.
-
-**Fix:** Only `.jpg`, `.jpeg`, and `.png` files are accepted.
-
-### ❌ `File too large`
-
-The uploaded file exceeds 5 MB.
-
-**Fix:** Compress or resize your image before uploading.
-
-### ❌ `No text found in image`
-
-The OCR could not detect any text in the image.
-
-**Fix:**
-- Ensure the image contains clearly visible text
-- Use a higher quality / resolution image
-- Avoid images with heavy background noise
+- Upload a PDF → `400: Invalid file type. Use JPEG or PNG.`
+- Upload a 10MB photo → `400: File too large. Max is 5MB.`
+- Upload a blank image → `400: No text found in the image.`
+- Tesseract not installed → `500: Tesseract OCR is not installed.`
+- Bad API key → `500: Invalid Groq API key.`
+- Too many requests → `429: Rate limit exceeded.`
 
 ---
 
 ## Project Structure
 
 ```
-text-simplifier-api/
-├── main.py               ← FastAPI app + routes
-├── ocr_service.py        ← Tesseract OCR text extraction
-├── paraphrase_service.py ← Groq AI paraphrasing
-├── file_handler.py       ← File validation + cleanup
-├── uploads/              ← Temp image storage (gitignored)
+Text-Simplifier/
+├── main.py                 — the main app, routes, ties everything together
+├── ocr_service.py          — talks to Tesseract, extracts text from images
+├── paraphrase_service.py   — talks to Groq API, simplifies the text
+├── file_handler.py         — validates uploads, saves/deletes temp files
 ├── static/
-│   └── index.html        ← Frontend web UI
-├── .env                  ← API keys (not committed)
-├── .env.example          ← Template for .env
-├── requirements.txt      ← Python dependencies
-├── README.md             ← This file
+│   └── index.html          — the web frontend (drag-and-drop UI)
+├── uploads/                — where images are saved temporarily
+├── Dockerfile              — for running in a container
+├── .env                    — your API key goes here (not committed to git)
+├── .env.example            — template so you know what to put in .env
+├── requirements.txt        — pip dependencies
 └── .gitignore
 ```
 
@@ -235,14 +123,63 @@ text-simplifier-api/
 
 ## Tech Stack
 
-- **FastAPI** — Python web framework
-- **Tesseract OCR** — Local optical character recognition
-- **Groq API** — AI text simplification (Llama 3.3 70B Versatile)
-- **Pillow** — Image processing
-- **python-dotenv** — Environment variable management
+- **FastAPI** — handles HTTP requests, file uploads, and serves the frontend
+- **Tesseract OCR** — the actual OCR engine, runs locally
+- **Groq API + Llama 3.3 70B** — cloud AI that rewrites the text in simpler words
+- **Pillow** — opens images so Tesseract can read them
+- **python-dotenv** — loads the `.env` file
+- **Uvicorn** — the server that runs FastAPI
 
 ---
 
-## License
+## The Frontend
 
-This project is for educational purposes.
+There's a web UI at `http://localhost:8000` that you can use instead of Postman. It has drag-and-drop upload, a loading spinner, and shows the original vs simplified text side by side. It also has a "How it works" section with an architecture diagram. It's dark mode and works on mobile too.
+
+This was a bonus feature — the core assignment only requires the API.
+
+---
+
+## Setup
+
+You need Python 3.8+, Tesseract OCR installed on your machine, and a Groq API key (free from [console.groq.com](https://console.groq.com)).
+
+```bash
+git clone https://github.com/Nishchalpr4/Text-Simplifier.git
+cd Text-Simplifier
+
+python -m venv venv
+venv\Scripts\activate
+
+pip install -r requirements.txt
+
+copy .env.example .env
+# open .env and paste your Groq API key
+
+uvicorn main:app --reload --host 0.0.0.0 --port 8000
+```
+
+Then open `http://localhost:8000`.
+
+If you're on Windows, install Tesseract from [here](https://github.com/UB-Mannheim/tesseract/wiki) and use the default install path (`C:\Program Files\Tesseract-OCR\`).
+
+### Docker
+
+```bash
+docker build -t text-simplifier .
+docker run -p 8000:8000 --env-file .env text-simplifier
+```
+
+---
+
+## API
+
+**Health check:**
+```
+GET /health → { "status": "healthy", "message": "API is running" }
+```
+
+**Process an image:**
+```bash
+curl -X POST http://localhost:8000/api/process -F "image=@photo.jpg"
+```

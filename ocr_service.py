@@ -1,4 +1,5 @@
 import os
+import re
 import platform
 import pytesseract
 from PIL import Image
@@ -22,8 +23,9 @@ def extract_text(image_path: str) -> str:
         # Run OCR
         text = pytesseract.image_to_string(image)
 
-        # Strip whitespace
+        # Strip whitespace and collapse newlines into single spaces
         text = text.strip()
+        text = re.sub(r'\s+', ' ', text)
 
         # Check if any text was found
         if not text:
